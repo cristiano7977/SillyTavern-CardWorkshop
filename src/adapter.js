@@ -1,4 +1,5 @@
 import { toCard, toWorldInfo, auditProject } from './core.js';
+import { compileCard, compileWorld, auditStudio } from './studio-export.js';
 
 export function context() {
     const ctx = globalThis.SillyTavern?.getContext?.();
@@ -6,11 +7,34 @@ export function context() {
     return ctx;
 }
 
+// generateRaw expands ST macros before sending. Authoring must retain literal macros
+// and must never execute a setvar/getvar macro found in the author's source material.
+export function prepareRawGeneration(options) {
+    const source = JSON.stringify(options);
+    let prefix = '⟪CW:', suffix = ':CW⟫';
+    while (source.includes(prefix) || source.includes(suffix)) { const tag = globalThis.crypto.randomUUID(); prefix = `⟪CW${tag}:`; suffix = `:CW${tag}⟫`; }
+    const encode = text => {
+        if (typeof text !== 'string') return text;
+        let result = '', depth = 0;
+        for (let i = 0; i < text.length; i++) {
+            const pair = text.slice(i, i + 2);
+            if (pair === '{{') { result += prefix; depth++; i++; }
+            else if (pair === '}}' && depth > 0) { result += suffix; depth--; i++; }
+            else result += text[i];
+        }
+        return result;
+    };
+    const prompt = Array.isArray(options.prompt) ? options.prompt.map(m => ({ ...m, content: encode(m.content) })) : encode(options.prompt);
+    const systemPrompt = encode(options.systemPrompt || '') + `\n占位符约定：${prefix}char${suffix} 是角色占位符，${prefix}user${suffix} 是玩家占位符。${prefix} 与 ${suffix} 代表宏的左右双花括号。创作及引用时保留这种写法，工坊会在保存结果时自动还原；其他宏同理。不要把占位符写成当前聊天对象的名字。`;
+    return { options: { ...options, prompt, systemPrompt, ...(options.prefill ? { prefill: encode(options.prefill) } : {}) }, decode: value => typeof value === 'string' ? value.replaceAll(prefix, '{{').replaceAll(suffix, '}}') : value };
+}
+
 export async function generate(options) {
     const ctx = context();
     if (typeof ctx.generateRaw !== 'function') throw new Error('当前酒馆版本没有 generateRaw 接口，请更新酒馆。');
     if (ctx.onlineStatus === 'no_connection') throw new Error('请先在酒馆连接模型 API，再开始生成。');
-    return await ctx.generateRaw(options);
+    const prepared = prepareRawGeneration(options);
+    return prepared.decode(await ctx.generateRaw(prepared.options));
 }
 
 export async function ensureHostIdle() {
@@ -31,11 +55,11 @@ export function download(filename, data, type = 'application/json') {
 }
 
 export async function importToTavern(project, { getContext = context, request = fetch, refreshWorlds = () => import('/scripts/world-info.js').then(m => m.updateWorldInfoList()) } = {}) {
-    const errors = auditProject(project).filter(x => x.level === 'error');
+    const errors = (project.version === 2 ? auditStudio(project) : auditProject(project)).filter(x => x.level === 'error');
     if (errors.length) throw new Error(errors.map(x => x.message).join('\n'));
     const ctx = getContext();
-    const card = toCard(project);
-    const world = toWorldInfo(project);
+    const card = project.version === 2 ? compileCard(project) : toCard(project);
+    const world = project.version === 2 ? compileWorld(project) : toWorldInfo(project);
     // Always create a fresh book, never overwrite a same-named existing project.
     const suffix = globalThis.crypto.randomUUID();
     const worldName = `${card.data.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 48)}-工坊-${suffix}`;
