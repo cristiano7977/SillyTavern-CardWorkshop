@@ -1,0 +1,11 @@
+{
+  "display_name": "角色卡工坊 · Card Workshop",
+  "loading_order": 100,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "cristiano7977",
+  "version": "0.1.0",
+  "homePage": "https://github.com/cristiano7977/SillyTavern-CardWorkshop"
+}
